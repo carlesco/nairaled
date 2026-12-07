@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<title>LED-C3 · Control BLE</title>
+<style>
+  :root {
+    --bg: #111318; --card: #1b1e25; --line: #2a2e38; --txt: #e8eaef; --mute: #8a90a0;
+    --acc: #ff7a1a; --ok: #3ccf7a; --err: #ff5a5a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; background: var(--bg); color: var(--txt);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px 32px;
+  }
+  main { max-width: 480px; margin: 0 auto; display: grid; gap: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mute); display: inline-block; margin-right: 8px; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  #status { color: var(--mute); font-size: 14px; display: flex; align-items: center; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--mute); margin: 0 0 12px; font-weight: 600; }
+  button {
+    font: inherit; color: var(--txt); background: #262a33; border: 1px solid var(--line);
+    border-radius: 12px; padding: 12px 14px; cursor: pointer;
+  }
+  button:active { transform: scale(.98); }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #111; font-weight: 700; width: 100%; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .grow { flex: 1; }
+  .preview {
+    height: 64px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgb(255,80,0); transition: background .15s, opacity .15s;
+  }
+  input[type=color] { width: 64px; height: 64px; border: none; padding: 0; background: none; cursor: pointer; }
+  input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color]::-webkit-color-swatch { border-radius: 12px; border: 1px solid var(--line); }
+  .swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; margin-top: 12px; }
+  .swatches button { aspect-ratio: 1; padding: 0; border-radius: 10px; }
+  input[type=range] { width: 100%; accent-color: var(--acc); height: 32px; }
+  .label { display: flex; justify-content: space-between; font-size: 14px; color: var(--mute); }
+  .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .modes button.active { border-color: var(--acc); color: var(--acc); }
+  .switch { position: relative; width: 58px; height: 34px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: #3a3f4b; border-radius: 34px; transition: .2s; cursor: pointer; }
+  .slider::before { content: ""; position: absolute; width: 26px; height: 26px; left: 4px; top: 4px; background: #fff; border-radius: 50%; transition: .2s; }
+  .switch input:checked + .slider { background: var(--acc); }
+  .switch input:checked + .slider::before { transform: translateX(24px); }
+  .disabled { opacity: .45; pointer-events: none; }
+  .warn { background: #3a2412; border: 1px solid #6b3d18; color: #ffcf9e; border-radius: 12px; padding: 12px 14px; font-size: 14px; display: none; }
+  footer { color: var(--mute); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>💡 LED-C3</h1>
+    <div id="status"><span class="dot" id="dot"></span><span id="statusTxt">Desconnectat</span></div>
+  </header>
+
+  <div class="warn" id="warn">
+    Aquest navegador no suporta <b>Web Bluetooth</b>. Fes servir Chrome o Edge a Android / ordinador.
+    A iPhone instal·la el navegador gratuït <b>Bluefy</b> i obre aquesta pàgina des d'allà.
+  </div>
+
+  <button class="primary" id="connectBtn">Connectar</button>
+
+  <div id="controls" class="disabled" style="display:grid; gap:14px">
+    <section class="card row">
+      <div class="grow"><b>Encès</b></div>
+      <label class="switch"><input type="checkbox" id="power" checked><span class="slider"></span></label>
+    </section>
+
+    <section class="card">
+      <h2>Color</h2>
+      <div class="row">
+        <div class="preview grow" id="preview"></div>
+        <input type="color" id="color" value="#ff5000" aria-label="Tria color">
+      </div>
+      <div class="swatches" id="swatches"></div>
+    </section>
+
+    <section class="card">
+      <div class="label"><span>Brillantor</span><span id="brVal">128</span></div>
+      <input type="range" id="brightness" min="1" max="255" value="128">
+      <div class="label" style="margin-top:8px"><span>Velocitat</span><span id="spVal">50</span></div>
+      <input type="range" id="speed" min="1" max="100" value="50">
+    </section>
+
+    <section class="card">
+      <h2>Efecte</h2>
+      <div class="modes" id="modes"></div>
+    </section>
+  </div>
+
+  <footer>Nordic UART Service · ESP32-C3 Supermini</footer>
+</main>
+
+<script>
+const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RX  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const TX  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+
+const MODES = ['Fix', 'Arc de Sant Martí', 'Respiració', 'Cometa', 'Espurnes', 'Persecució'];
+const SWATCHES = ['#ff0000','#ff5000','#ffb000','#00ff40','#00d0ff','#0030ff','#a000ff','#ffffff'];
+
+const $ = id => document.getElementById(id);
+let device = null, rxChar = null;
+let state = { p: 1, r: 255, g: 80, b: 0, br: 128, m: 0, s: 50 };
+
+// ---------- Cua d'escriptura: només una operació GATT alhora, ----------
+// ---------- i si arriben molts valors (sliders) s'envia l'últim ----------
+const pending = new Map();
+let busy = false;
+function send(key, text) { pending.set(key, text); pump(); }
+async function pump() {
+  if (busy || !rxChar) return;
+  busy = true;
+  try {
+    while (pending.size) {
+      const [k, v] = pending.entries().next().value;
+      pending.delete(k);
+      const data = new TextEncoder().encode(v + '\n');
+      if (rxChar.writeValueWithResponse) await rxChar.writeValueWithResponse(data);
+      else await rxChar.writeValue(data);
+    }
+  } catch (e) { console.warn('Error enviant', e); }
+  finally { busy = false; }
+}
+
+// ---------- Connexió ----------
+async function connect() {
+  if (device && device.gatt.connected) { device.gatt.disconnect(); return; }
+  try {
+    setStatus('Cercant…');
+    if (!device) {
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [NUS] }, { namePrefix: 'LED-' }],
+        optionalServices: [NUS]
+      });
+      device.addEventListener('gattserverdisconnected', onDisconnected);
+    }
+    setStatus('Connectant…');
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(NUS);
+    rxChar = await svc.getCharacteristic(RX);
+    const txChar = await svc.getCharacteristic(TX);
+    await txChar.startNotifications();
+    txChar.addEventListener('characteristicvaluechanged',
+      e => parseStatus(new TextDecoder().decode(e.target.value)));
+    setStatus(device.name || 'Connectat', true);
+    send('q', '?');
+  } catch (e) {
+    console.error(e);
+    setStatus(e.name === 'NotFoundError' ? 'Cancel·lat' : 'Error: ' + e.message);
+    rxChar = null;
+  }
+}
+
+function onDisconnected() {
+  rxChar = null;
+  setStatus('Desconnectat');
+}
+
+function setStatus(txt, connected = false) {
+  $('statusTxt').textContent = txt;
+  $('dot').classList.toggle('on', connected);
+  $('controls').classList.toggle('disabled', !connected);
+  $('connectBtn').textContent = connected ? 'Desconnectar' : (device ? 'Reconnectar' : 'Connectar');
+}
+
+// ---------- Estat rebut de l'ESP32: =PRRGGBBLLMSS ----------
+function parseStatus(s) {
+  s = s.trim();
+  if (s[0] !== '=' || s.length < 13) return;
+  const h = (a, n) => parseInt(s.substr(a, n), 16);
+  state = { p: s[1] === '1' ? 1 : 0, r: h(2,2), g: h(4,2), b: h(6,2), br: h(8,2), m: h(10,1), s: h(11,2) };
+  renderUI();
+}
+
+const toHex = (r, g, b) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+
+function renderUI() {
+  $('power').checked = !!state.p;
+  $('color').value = toHex(state.r, state.g, state.b);
+  $('brightness').value = state.br; $('brVal').textContent = state.br;
+  $('speed').value = state.s;       $('spVal').textContent = state.s;
+  document.querySelectorAll('#modes button').forEach((b, i) => b.classList.toggle('active', i === state.m));
+  updatePreview();
+}
+
+function updatePreview() {
+  const p = $('preview');
+  p.style.background = state.m === 1
+    ? 'linear-gradient(90deg,red,orange,yellow,lime,cyan,blue,magenta,red)'
+    : toHex(state.r, state.g, state.b);
+  p.style.opacity = state.p ? (0.25 + 0.75 * state.br / 255) : 0.08;
+}
+
+function setColor(hex) {
+  const v = parseInt(hex.slice(1), 16);
+  state.r = v >> 16 & 255; state.g = v >> 8 & 255; state.b = v & 255; state.p = 1;
+  $('color').value = hex; $('power').checked = true;
+  updatePreview();
+  send('c', hex.toUpperCase());
+}
+
+// ---------- UI ----------
+MODES.forEach((name, i) => {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.onclick = () => { state.m = i; renderUI(); send('m', 'M:' + i); };
+  $('modes').appendChild(b);
+});
+SWATCHES.forEach(c => {
+  const b = document.createElement('button');
+  b.style.background = c; b.setAttribute('aria-label', c);
+  b.onclick = () => setColor(c);
+  $('swatches').appendChild(b);
+});
+
+$('connectBtn').onclick = connect;
+$('color').addEventListener('input', e => setColor(e.target.value));
+$('power').addEventListener('change', e => { state.p = e.target.checked ? 1 : 0; updatePreview(); send('p', 'P:' + state.p); });
+$('brightness').addEventListener('input', e => { state.br = +e.target.value; $('brVal').textContent = state.br; updatePreview(); send('b', 'B:' + state.br); });
+$('speed').addEventListener('input', e => { state.s = +e.target.value; $('spVal').textContent = state.s; send('s', 'S:' + state.s); });
+
+if (!navigator.bluetooth) {
+  $('warn').style.display = 'block';
+  $('connectBtn').disabled = true;
+}
+renderUI();
+</script>
+</body>
+</html>
